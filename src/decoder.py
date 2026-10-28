@@ -1,27 +1,90 @@
-"""Generate function calls by masking invalid logits before every selection."""
+"""Greedy decoding with grammar-masked logits through the public SDK API."""
 
 import json
 import sys
+from typing import Any
 
 import numpy as np
-from numpy.typing import NDArray
+from llm_sdk import Small_LLM_Model
+from pydantic import BaseModel
 
-from src.files import parse_json
-from src.grammar import Grammar, compile_grammar, consume, finished
-from src.grammar import initial_state
-from src.models import FunctionCall, FunctionDefinition, Prompt, Result
-from src.models import validate_call
-from src.sdk import ModelAdapter, load_model
-from src.vocabulary import Vocabulary, allowed_tokens, load_vocabulary
+from src.grammar import Grammar, State, compile_grammar
+from src.models import FunctionDefinition, Prompt, Result
 
-MAX_NEW_TOKENS = 1024
-MAX_CONTEXT_TOKENS = 32768
+MAX_NEW_TOKENS = 512
+
+
+class Vocabulary(BaseModel):
+    """Bytes of every ordinary token and a trie over those byte strings."""
+
+    tokens: dict[int, bytes]
+    children: list[dict[int, int]] = [{}]
+    endings: dict[int, list[int]] = {}
+
+    def model_post_init(self, context: Any) -> None:
+        """Index every token in the byte trie."""
+        for token_id, data in self.tokens.items():
+            node = 0
+            for byte in data:
+                if byte not in self.children[node]:
+                    self.children.append({})
+                    self.children[node][byte] = len(self.children) - 1
+                node = self.children[node][byte]
+            self.endings.setdefault(node, []).append(token_id)
+
+
+def byte_alphabet() -> dict[str, int]:
+    """Invert the byte-to-character mapping of GPT-2 style ``vocab.json``.
+
+    Printable Latin-1 bytes stand for themselves; the other 68 bytes are
+    written as the characters from U+0100 onwards, in increasing order.
+    """
+    printable = [*range(33, 127), *range(161, 173), *range(174, 256)]
+    characters = {byte: chr(byte) for byte in printable}
+    for byte in range(256):
+        if byte not in characters:
+            characters[byte] = chr(256 + len(characters) - len(printable))
+    return {character: byte for byte, character in characters.items()}
+
+
+def load_vocabulary(sdk: Small_LLM_Model) -> Vocabulary:
+    """Read the token bytes from the SDK's ``vocab.json``.
+
+    Special tokens are not listed in that file, so they are never allowed.
+    """
+    with open(sdk.get_path_to_vocab_file(), encoding="utf-8") as file:
+        entries: dict[str, int] = json.load(file)
+    alphabet = byte_alphabet()
+    return Vocabulary(tokens={
+        token_id: bytes(alphabet[character] for character in text)
+        for text, token_id in entries.items()
+    })
+
+
+def allowed_tokens(
+    vocabulary: Vocabulary, grammar: Grammar, state: State
+) -> list[int]:
+    """Return every token whose bytes the grammar accepts from ``state``.
+
+    Walking the trie checks each shared prefix once and stops at the first
+    rejected byte, so most of the vocabulary is discarded early.
+    """
+    allowed: list[int] = []
+    stack = [(0, state)]
+    while stack:
+        node, current = stack.pop()
+        allowed.extend(vocabulary.endings.get(node, []))
+        for byte, child in vocabulary.children[node].items():
+            following = grammar.step(current, byte)
+            if following is not None:
+                stack.append((child, following))
+    return allowed
 
 
 def make_prompt(definitions: list[FunctionDefinition], request: str) -> str:
-    """Use Qwen's non-thinking prefix and compact function metadata."""
+    """Build a Qwen chat prompt with the functions and no thinking block."""
     functions = json.dumps(
-        [item.model_dump(exclude_none=True) for item in definitions],
+        [definition.model_dump() for definition in definitions],
         ensure_ascii=False, separators=(",", ":"),
     )
     system = (
@@ -38,77 +101,41 @@ def make_prompt(definitions: list[FunctionDefinition], request: str) -> str:
     )
 
 
-def select_token(logits: NDArray[np.float64], allowed: list[int]) -> int:
-    """Mask invalid logits with negative infinity, then take finite argmax."""
-    if not allowed:
-        raise ValueError("No vocabulary token can continue the JSON grammar")
-    masked = np.full(logits.shape, -np.inf, dtype=np.float64)
-    indexes = np.asarray(allowed, dtype=np.int64)
-    if int(indexes.max()) >= logits.size:
-        raise ValueError("Tokenizer IDs exceed the SDK logits dimension")
-    values = logits[indexes]
-    masked[indexes] = np.where(np.isfinite(values), values, -np.inf)
-    chosen = int(np.argmax(masked))
-    if not np.isfinite(masked[chosen]):
-        raise ValueError("SDK produced no finite allowed-token logit")
-    return chosen
-
-
-def generate_call(
-    model: ModelAdapter, vocabulary: Vocabulary, grammar: Grammar,
-    definitions: list[FunctionDefinition], request: str,
-) -> FunctionCall:
-    """Generate a complete constrained object and validate without repair."""
-    ids = model.encode(make_prompt(definitions, request))
-    if len(ids) + MAX_NEW_TOKENS > MAX_CONTEXT_TOKENS:
-        raise ValueError(
-            f"Prompt exceeds the {MAX_CONTEXT_TOKENS}-token application "
-            f"context limit with {MAX_NEW_TOKENS} tokens reserved"
-        )
-    state = initial_state()
+def generate(
+    sdk: Small_LLM_Model, vocabulary: Vocabulary, grammar: Grammar,
+    definitions: list[FunctionDefinition], prompt: str,
+) -> Result:
+    """Generate one function call token by token under the grammar."""
+    ids: list[int] = sdk.encode(make_prompt(definitions, prompt)).tolist()[0]
+    state = grammar.start()
     output = bytearray()
     for _ in range(MAX_NEW_TOKENS):
-        logits = model.logits(ids)
-        if max(vocabulary.tokens) >= logits.size:
-            raise ValueError("Vocabulary and SDK logits dimensions disagree")
+        logits = np.asarray(sdk.get_logits_from_input_ids(ids))
         allowed = allowed_tokens(vocabulary, grammar, state)
-        token = select_token(logits, allowed)
-        data = vocabulary.tokens[token]
-        next_state = consume(grammar, state, data)
-        if next_state is None:
-            raise ValueError("Selected token violated the JSON grammar")
-        state = next_state
-        output.extend(data)
+        masked = np.full(logits.shape, -np.inf)
+        masked[allowed] = logits[allowed]
+        token = int(masked.argmax())
+        following = grammar.consume(state, vocabulary.tokens[token])
+        if following is None:
+            raise ValueError("no token can continue the JSON object")
+        state = following
+        output += vocabulary.tokens[token]
         ids.append(token)
-        if finished(grammar, state):
-            parsed = parse_json(output.decode("utf-8"))
-            return validate_call(parsed, definitions)
-    raise ValueError(f"Generation exceeded {MAX_NEW_TOKENS} new tokens")
+        if grammar.finished(state):
+            return Result(prompt=prompt, **json.loads(output.decode()))
+    raise ValueError(f"no complete call within {MAX_NEW_TOKENS} tokens")
 
 
-def generate_batch(
-    definitions: list[FunctionDefinition], prompts: list[Prompt],
-    model: ModelAdapter | None = None,
+def generate_all(
+    definitions: list[FunctionDefinition], prompts: list[Prompt]
 ) -> list[Result]:
-    """Reuse one model and vocabulary for requests in their original order."""
-    if not prompts:
-        return []
-    if not definitions:
-        raise ValueError("Cannot generate calls without functions")
-    if model is None:
-        model = load_model()
-    vocabulary = load_vocabulary(model)
+    """Load the model once and process every prompt in order."""
+    sdk = Small_LLM_Model()
+    vocabulary = load_vocabulary(sdk)
     grammar = compile_grammar(definitions)
     results: list[Result] = []
-    for index, prompt in enumerate(prompts, start=1):
-        try:
-            call = generate_call(
-                model, vocabulary, grammar, definitions, prompt.prompt
-            )
-        except Exception as error:
-            raise RuntimeError(f"Request {index} failed: {error}") from error
-        results.append(Result(
-            prompt=prompt.prompt, name=call.name, parameters=call.parameters
-        ))
-        print(f"[{index}/{len(prompts)}] {call.name}", file=sys.stderr)
+    for index, item in enumerate(prompts, start=1):
+        result = generate(sdk, vocabulary, grammar, definitions, item.prompt)
+        print(f"[{index}/{len(prompts)}] {result.name}", file=sys.stderr)
+        results.append(result)
     return results

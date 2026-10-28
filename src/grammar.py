@@ -1,245 +1,156 @@
-"""Incremental byte grammar for exact function schemas and JSON scalars."""
+"""Byte-level grammar: which bytes may follow the JSON generated so far.
+
+The grammar is a graph of fixed JSON tokens (braces, keys, function names,
+``true``/``false``/``null``) with typed slots for string and number values.
+A state is ``(node, mode, pending)``: the graph node, the mode of the small
+automaton for strings and numbers, and the number of UTF-8 continuation
+bytes still expected inside a string.
+"""
 
 import json
-import math
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from src.models import FunctionDefinition, ScalarType
 
-# State = graph node, scalar mode, number/literal bytes, hex value, hex count.
-State = tuple[int, int, bytes, int, int]
-STRUCTURE = 0
-STRING = 1
-ESCAPE = 2
-UNICODE = 3
-HIGH_SLASH = 4
-HIGH_U = 5
-LOW_UNICODE = 6
-UTF8_ONE = 10
-UTF8_TWO = 11
-UTF8_THREE = 12
-UTF8_E0 = 13
-UTF8_ED = 14
-UTF8_F0 = 15
-UTF8_F4 = 16
-NUMBER_START = 20
-NUMBER_SIGN = 21
-NUMBER_ZERO = 22
-NUMBER_INT = 23
-NUMBER_DOT = 24
-NUMBER_FRAC = 25
-NUMBER_E = 26
-NUMBER_E_SIGN = 27
-NUMBER_EXP = 28
-LITERAL = 30
-JSON_WHITESPACE = b" \t\r\n"
+State = tuple[int, int, int]
+STRUCT, STRING, ESCAPE, SIGN, ZERO, INT, DOT, FRAC = range(8)
+WHITESPACE = b" \t\r\n"
+DIGITS = b"0123456789"
+QUOTE, BACKSLASH, MINUS, POINT = b'"\\-.'
 
 
 class Grammar(BaseModel):
-    """Store a fixed structural graph with typed scalar transitions."""
+    """Graph of JSON tokens plus value slots for one set of functions."""
 
-    edges: list[dict[int, int]] = Field(
-        default_factory=lambda: [dict[int, int]()]
-    )
-    scalar_types: dict[int, ScalarType] = Field(default_factory=dict)
-    scalar_ends: dict[int, int] = Field(default_factory=dict)
-    complete: set[int] = Field(default_factory=set)
-    whitespace: set[int] = Field(default_factory=lambda: {0})
+    edges: list[dict[int, int]] = [{}]
+    spaces: set[int] = set()
+    values: dict[int, tuple[ScalarType, int]] = {}
+    final: set[int] = set()
 
+    def add(self, node: int, token: str, end: int | None = None) -> int:
+        """Attach one JSON token after ``node`` and return its last node.
 
-def initial_state() -> State:
-    """Return the state before the first output byte."""
-    return (0, STRUCTURE, b"", 0, 0)
+        Whitespace may precede a token. Existing edges are reused, so
+        functions sharing a prefix share nodes. ``end`` joins the last byte
+        to an existing node, which lets ``true`` and ``false`` meet again.
+        """
+        self.spaces.add(node)
+        data = token.encode()
+        for index, byte in enumerate(data):
+            if byte not in self.edges[node]:
+                if end is not None and index == len(data) - 1:
+                    self.edges[node][byte] = end
+                else:
+                    self.edges.append({})
+                    self.edges[node][byte] = len(self.edges) - 1
+            node = self.edges[node][byte]
+        return node
 
+    def value(self, node: int, kind: ScalarType) -> int:
+        """Attach a value slot of type ``kind``; return the node after it."""
+        self.edges.append({})
+        after = len(self.edges) - 1
+        if kind == "boolean":
+            self.add(node, "true", after)
+            self.add(node, "false", after)
+        elif kind == "null":
+            self.add(node, "null", after)
+        else:
+            self.spaces.add(node)
+            self.values[node] = (kind, after)
+        return after
 
-def literal(grammar: Grammar, node: int, text: str) -> int:
-    """Add a JSON fragment and allow whitespace outside its strings."""
-    in_string = False
-    escaped = False
-    for byte in text.encode("utf-8"):
-        if not in_string:
-            grammar.whitespace.add(node)
-        if byte not in grammar.edges[node]:
-            grammar.edges[node][byte] = len(grammar.edges)
-            grammar.edges.append({})
-        node = grammar.edges[node][byte]
-        if escaped:
-            escaped = False
-        elif in_string and byte == 92:
-            escaped = True
-        elif byte == 34:
-            in_string = not in_string
-        if not in_string:
-            grammar.whitespace.add(node)
-    return node
+    def start(self) -> State:
+        """Return the state before the first byte."""
+        return (0, STRUCT, 0)
+
+    def finished(self, state: State) -> bool:
+        """Tell whether the state closes a complete function call."""
+        return state[1] == STRUCT and state[0] in self.final
+
+    def step(self, state: State, byte: int) -> State | None:
+        """Consume one byte, or return None if the grammar forbids it."""
+        node, mode, pending = state
+        if mode == STRUCT:
+            if byte in WHITESPACE and node in self.spaces:
+                return state
+            if node in self.values:
+                kind, after = self.values[node]
+                if kind == "string":
+                    return (after, STRING, 0) if byte == QUOTE else None
+                return self.number(state, byte)
+            target = self.edges[node].get(byte)
+            return None if target is None else (target, STRUCT, 0)
+        if mode == ESCAPE:
+            return (node, STRING, 0) if byte in b'"\\/bfnrt' else None
+        if mode != STRING:
+            return self.number(state, byte)
+        if pending:
+            if 0x80 <= byte <= 0xBF:
+                return (node, STRING, pending - 1)
+            return None
+        if byte == QUOTE:
+            return (node, STRUCT, 0)
+        if byte == BACKSLASH:
+            return (node, ESCAPE, 0)
+        if 0x20 <= byte < 0x80:
+            return state
+        if 0xC2 <= byte <= 0xDF:
+            return (node, STRING, 1)
+        if 0xE0 <= byte <= 0xEF:
+            return (node, STRING, 2)
+        if 0xF0 <= byte <= 0xF4:
+            return (node, STRING, 3)
+        return None
+
+    def number(self, state: State, byte: int) -> State | None:
+        """Advance a JSON number; any other byte ends a complete number."""
+        node, mode, _ = state
+        kind, after = self.values[node]
+        digit = byte in DIGITS
+        if mode == STRUCT and byte == MINUS:
+            return (node, SIGN, 0)
+        if mode in (STRUCT, SIGN) and digit:
+            return (node, ZERO if byte == DIGITS[0] else INT, 0)
+        if mode == INT and digit:
+            return state
+        if mode in (ZERO, INT) and byte == POINT and kind == "number":
+            return (node, DOT, 0)
+        if mode in (DOT, FRAC) and digit:
+            return (node, FRAC, 0)
+        if mode in (ZERO, INT, FRAC):
+            return self.step((after, STRUCT, 0), byte)
+        return None
+
+    def consume(self, state: State, data: bytes) -> State | None:
+        """Consume every byte of ``data``; None if any byte is forbidden."""
+        for byte in data:
+            following = self.step(state, byte)
+            if following is None:
+                return None
+            state = following
+        return state
 
 
 def compile_grammar(definitions: list[FunctionDefinition]) -> Grammar:
-    """Compile known names and ordered argument keys around scalar values."""
+    """Build the grammar of ``{"name": <a function>, "parameters": {...}}``.
+
+    Parameters must appear in definition order, and every one is required.
+    """
     grammar = Grammar()
     for definition in definitions:
+        node = 0
         name = json.dumps(definition.name, ensure_ascii=False)
-        node = literal(grammar, 0, '{"name":' + name + ',"parameters":{')
+        for token in ("{", '"name"', ":", name, ",", '"parameters"', ":", "{"):
+            node = grammar.add(node, token)
         parameters = definition.parameters.items()
         for index, (key, parameter) in enumerate(parameters):
-            prefix = "," if index else ""
-            key_json = json.dumps(key, ensure_ascii=False)
-            node = literal(grammar, node, prefix + key_json + ":")
-            grammar.scalar_types[node] = parameter.type
-            after = len(grammar.edges)
-            grammar.edges.append({})
-            grammar.scalar_ends[node] = after
-            node = after
-        node = literal(grammar, node, "}}")
-        grammar.complete.add(node)
+            if index:
+                node = grammar.add(node, ",")
+            node = grammar.add(node, json.dumps(key, ensure_ascii=False))
+            node = grammar.add(node, ":")
+            node = grammar.value(node, parameter.type)
+        node = grammar.add(grammar.add(node, "}"), "}")
+        grammar.final.add(node)
     return grammar
-
-
-def finished(grammar: Grammar, state: State) -> bool:
-    """Require a complete structural path outside scalar literals."""
-    return state[1] == STRUCTURE and state[0] in grammar.complete
-
-
-def string_step(state: State, byte: int) -> State | None:
-    """Advance a JSON string, including strict UTF-8 and surrogate pairs."""
-    node, mode, buffer, value, remaining = state
-    if mode == ESCAPE:
-        if byte in b'"\\/bfnrt':
-            return (node, STRING, b"", 0, 0)
-        if byte == ord("u"):
-            return (node, UNICODE, b"", 0, 4)
-        return None
-    if mode in (UNICODE, LOW_UNICODE):
-        digit = chr(byte).lower()
-        if digit not in "0123456789abcdef":
-            return None
-        value = value * 16 + int(digit, 16)
-        remaining -= 1
-        if remaining:
-            return (node, mode, b"", value, remaining)
-        if mode == LOW_UNICODE:
-            if not 0xDC00 <= value <= 0xDFFF:
-                return None
-        elif 0xD800 <= value <= 0xDBFF:
-            return (node, HIGH_SLASH, b"", 0, 0)
-        elif 0xDC00 <= value <= 0xDFFF:
-            return None
-        return (node, STRING, b"", 0, 0)
-    if mode == HIGH_SLASH:
-        return (node, HIGH_U, b"", 0, 0) if byte == 92 else None
-    if mode == HIGH_U:
-        return (node, LOW_UNICODE, b"", 0, 4) if byte == 117 else None
-    utf8 = {
-        UTF8_ONE: (0x80, 0xBF, STRING),
-        UTF8_TWO: (0x80, 0xBF, UTF8_ONE),
-        UTF8_THREE: (0x80, 0xBF, UTF8_TWO),
-        UTF8_E0: (0xA0, 0xBF, UTF8_ONE),
-        UTF8_ED: (0x80, 0x9F, UTF8_ONE),
-        UTF8_F0: (0x90, 0xBF, UTF8_TWO),
-        UTF8_F4: (0x80, 0x8F, UTF8_TWO),
-    }
-    if mode in utf8:
-        low, high, next_mode = utf8[mode]
-        return (node, next_mode, b"", 0, 0) if low <= byte <= high else None
-    if byte == 92:
-        return (node, ESCAPE, b"", 0, 0)
-    if 0x20 <= byte < 0x80 and byte != 34:
-        return state
-    if 0xC2 <= byte <= 0xDF:
-        return (node, UTF8_ONE, b"", 0, 0)
-    if byte == 0xE0:
-        return (node, UTF8_E0, b"", 0, 0)
-    if byte == 0xED:
-        return (node, UTF8_ED, b"", 0, 0)
-    if 0xE1 <= byte <= 0xEF:
-        return (node, UTF8_TWO, b"", 0, 0)
-    if byte == 0xF0:
-        return (node, UTF8_F0, b"", 0, 0)
-    if byte == 0xF4:
-        return (node, UTF8_F4, b"", 0, 0)
-    if 0xF1 <= byte <= 0xF3:
-        return (node, UTF8_THREE, b"", 0, 0)
-    return None
-
-
-def number_step(
-    grammar: Grammar, state: State, byte: int
-) -> State | None:
-    """Advance the JSON number DFA, checking finiteness at its delimiter."""
-    node, mode, buffer, _, _ = state
-    integer = grammar.scalar_types[node] == "integer"
-    next_mode: int | None = None
-    if mode == NUMBER_START and byte == 45:
-        next_mode = NUMBER_SIGN
-    elif mode in (NUMBER_START, NUMBER_SIGN) and byte == 48:
-        next_mode = NUMBER_ZERO
-    elif mode in (NUMBER_START, NUMBER_SIGN) and 49 <= byte <= 57:
-        next_mode = NUMBER_INT
-    elif mode == NUMBER_INT and 48 <= byte <= 57:
-        next_mode = NUMBER_INT
-    elif mode in (NUMBER_ZERO, NUMBER_INT) and byte == 46 and not integer:
-        next_mode = NUMBER_DOT
-    elif mode in (NUMBER_DOT, NUMBER_FRAC) and 48 <= byte <= 57:
-        next_mode = NUMBER_FRAC
-    elif mode in (NUMBER_ZERO, NUMBER_INT, NUMBER_FRAC):
-        if byte in (69, 101) and not integer:
-            next_mode = NUMBER_E
-    elif mode == NUMBER_E and byte in (43, 45):
-        next_mode = NUMBER_E_SIGN
-    if mode in (NUMBER_E, NUMBER_E_SIGN, NUMBER_EXP) and 48 <= byte <= 57:
-        next_mode = NUMBER_EXP
-    if next_mode is not None:
-        return (node, next_mode, buffer + bytes((byte,)), 0, 0)
-    if mode not in (NUMBER_ZERO, NUMBER_INT, NUMBER_FRAC, NUMBER_EXP):
-        return None
-    if b"." in buffer or b"e" in buffer.lower():
-        if not math.isfinite(float(buffer)):
-            return None
-    after = (grammar.scalar_ends[node], STRUCTURE, b"", 0, 0)
-    return step(grammar, after, byte)
-
-
-def step(grammar: Grammar, state: State, byte: int) -> State | None:
-    """Consume exactly one byte, rejecting any grammar or schema violation."""
-    node, mode, buffer, _, _ = state
-    if mode == STRUCTURE:
-        if byte in JSON_WHITESPACE and node in grammar.whitespace:
-            return state
-        kind = grammar.scalar_types.get(node)
-        if kind == "string":
-            return (node, STRING, b"", 0, 0) if byte == 34 else None
-        if kind in ("number", "integer"):
-            return number_step(
-                grammar, (node, NUMBER_START, b"", 0, 0), byte
-            )
-        if kind in ("boolean", "null"):
-            options = (b"true", b"false") if kind == "boolean" else (b"null",)
-            for option in options:
-                if byte == option[0]:
-                    return (node, LITERAL, option[1:], 0, 0)
-            return None
-        target = grammar.edges[node].get(byte)
-        return (target, STRUCTURE, b"", 0, 0) if target is not None else None
-    if mode == LITERAL:
-        if byte != buffer[0]:
-            return None
-        if len(buffer) == 1:
-            return (grammar.scalar_ends[node], STRUCTURE, b"", 0, 0)
-        return (node, LITERAL, buffer[1:], 0, 0)
-    if mode >= NUMBER_START:
-        return number_step(grammar, state, byte)
-    if mode == STRING and byte == 34:
-        return (grammar.scalar_ends[node], STRUCTURE, b"", 0, 0)
-    return string_step(state, byte)
-
-
-def consume(grammar: Grammar, state: State, data: bytes) -> State | None:
-    """Check all token bytes, including multiple structural boundaries."""
-    current = state
-    for byte in data:
-        next_state = step(grammar, current, byte)
-        if next_state is None:
-            return None
-        current = next_state
-    return current
