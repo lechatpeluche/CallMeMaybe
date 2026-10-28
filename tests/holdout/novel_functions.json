@@ -1,0 +1,82 @@
+[
+  {
+    "name": "log_measurement",
+    "description": "Record a numeric measurement and its unit.",
+    "parameters": {
+      "value": {
+        "type": "number"
+      },
+      "unit": {
+        "type": "string"
+      }
+    },
+    "returns": {
+      "type": "object"
+    }
+  },
+  {
+    "name": "reset_workspace",
+    "description": "Reset the workspace. This function takes no arguments.",
+    "parameters": {},
+    "returns": {
+      "type": "null"
+    }
+  },
+  {
+    "name": "store_contact",
+    "description": "Store a person with their city and whether the contact is active.",
+    "parameters": {
+      "person": {
+        "type": "string"
+      },
+      "city": {
+        "type": "string"
+      },
+      "active": {
+        "type": "boolean"
+      }
+    },
+    "returns": {
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_optional_value",
+    "description": "Clear the optional value by assigning null.",
+    "parameters": {
+      "value": {
+        "type": "null"
+      }
+    },
+    "returns": {
+      "type": "null"
+    }
+  },
+  {
+    "name": "write_literal",
+    "description": "Write the supplied text exactly as given, without interpretation or transformation.",
+    "parameters": {
+      "text": {
+        "type": "string"
+      }
+    },
+    "returns": {
+      "type": "array"
+    }
+  },
+  {
+    "name": "mark_ticket",
+    "description": "Set a ticket status using its integer ID and whether it is done.",
+    "parameters": {
+      "ticket_id": {
+        "type": "integer"
+      },
+      "done": {
+        "type": "boolean"
+      }
+    },
+    "returns": {
+      "type": "object"
+    }
+  }
+]

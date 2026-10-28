@@ -1,0 +1,62 @@
+[
+  {
+    "prompt": "Add 8 and 13."
+  },
+  {
+    "prompt": "Find the sum of -7 and 12."
+  },
+  {
+    "prompt": "Please add 1.25 to 2.5."
+  },
+  {
+    "prompt": "Add zero and 9007199254740993."
+  },
+  {
+    "prompt": "Say hello to Leon."
+  },
+  {
+    "prompt": "Greet Marie Curie by her full name."
+  },
+  {
+    "prompt": "Send a greeting to Ana-Maria."
+  },
+  {
+    "prompt": "Please greet Chloé."
+  },
+  {
+    "prompt": "Reverse the string \"desserts\"."
+  },
+  {
+    "prompt": "Reverse the text \"42 school\"."
+  },
+  {
+    "prompt": "Reverse the empty string."
+  },
+  {
+    "prompt": "Reverse the string \"café\"."
+  },
+  {
+    "prompt": "What is the square root of 81?"
+  },
+  {
+    "prompt": "Find the square root of zero."
+  },
+  {
+    "prompt": "Calculate the square root of 2.25."
+  },
+  {
+    "prompt": "Compute the square root of 196."
+  },
+  {
+    "prompt": "Replace every sequence of digits in \"Room 7, floor 12\" with \"#\"."
+  },
+  {
+    "prompt": "Replace every run of whitespace in \"a   b  c\" with a single underscore."
+  },
+  {
+    "prompt": "Replace all hyphens in \"2026-10-24\" with slashes."
+  },
+  {
+    "prompt": "Replace every lowercase vowel in \"education\" with \"*\"."
+  }
+]

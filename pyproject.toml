@@ -1,0 +1,31 @@
+[project]
+name = "call-me-maybe"
+version = "0.1.0"
+description = "Schema-constrained function calling through the supplied LLM SDK"
+requires-python = ">=3.10"
+dependencies = [
+    "llm-sdk",
+    "numpy>=2.0,<3",
+    "pydantic>=2.0,<3",
+]
+
+[dependency-groups]
+dev = ["flake8>=7,<8", "mypy>=1.15,<2"]
+
+[tool.uv.sources]
+llm-sdk = { path = "llm_sdk" }
+
+[tool.uv]
+constraint-dependencies = [
+    "torch==2.10.0",
+    "transformers==5.0.0",
+    "huggingface-hub==1.4.0",
+]
+
+[tool.mypy]
+exclude = ["^llm_sdk/", "^\\.venv/", "^\\.mypy_cache/"]
+
+[[tool.mypy.overrides]]
+module = ["llm_sdk", "llm_sdk.*"]
+follow_imports = "skip"
+
