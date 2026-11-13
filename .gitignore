@@ -6,3 +6,6 @@ __pycache__/
 .DS_Store
 data/output/
 output/
+
+# Local VS Code debug configuration (debug results are in data/output/).
+/.vscode/launch.json
