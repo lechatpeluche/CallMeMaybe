@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 ScalarType = Literal["string", "number", "integer", "boolean", "null"]
 Scalar = str | int | float | bool | None
@@ -31,6 +31,8 @@ class Prompt(BaseModel):
 
 class Result(BaseModel):
     """One entry of the output file: the prompt and the generated call."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     prompt: str
     name: str

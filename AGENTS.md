@@ -10,7 +10,9 @@ assignment; `README.md` documents the implementation.
 - `src/__main__.py` CLI, input validation, output file.
 - `src/models.py` Pydantic models for the input files and results.
 - `src/grammar.py` byte-level JSON grammar compiled from the function definitions.
-- `src/decoder.py` token bytes from `vocab.json`, logit masking, greedy generation.
+- `src/decoder.py` token bytes from `vocab.json`, logit masking, greedy
+  generation, per-state cache of allowed tokens, `--trace` output,
+  per-prompt error recovery.
 - `tests/test_project.py` pytest edge cases that run without the model.
 - `llm_sdk/`, `data/input/`: supplied by the subject; do not modify.
 - `test.py`, `test2.py`, `logits.txt` in the root are the author's scratch
@@ -20,7 +22,9 @@ assignment; `README.md` documents the implementation.
 
 `make install`, `make run [ARGS=...]`, `make debug`, `make lint`, `make test`,
 `make clean`. `make run` needs the cached Qwen weights (first run downloads
-them). `make lint` runs the exact flake8 and mypy commands from the subject.
+them). CLI flags: `--functions_definition`, `--input`, `--output`,
+`--model <HF id of a Qwen chat model>`, `--trace`. `make lint` runs the
+exact flake8 and mypy commands from the subject.
 
 ## Constraints from the subject
 

@@ -1,0 +1,38 @@
+[
+  {
+    "name": "ft_words_counter",
+    "description": "Count the number of words in a string.",
+    "parameters": {
+      "s": {
+        "type": "string"
+      }
+    },
+    "returns": {
+      "type": "number"
+    }
+  },
+  {
+    "name": "ft_string_is_lowercase",
+    "description": "Check if a string is in lowercase.",
+    "parameters": {
+      "s": {
+        "type": "string"
+      }
+    },
+    "returns": {
+      "type": "boolean"
+    }
+  },
+  {
+    "name": "ft_no_reply",
+    "description": "Send a message to the server without expecting a response.",
+    "parameters": {
+      "s": {
+        "type": "string"
+      }
+    },
+    "returns": {
+      "type": "null"
+    }
+  }
+]

@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
-from src.decoder import generate_all
+from src.decoder import DEFAULT_MODEL, generate_all
 from src.models import FunctionDefinition, Prompt
 
 
@@ -42,6 +42,14 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("data/output/function_calling_results.json"),
         help="where to write the JSON array of results",
     )
+    parser.add_argument(
+        "--model", default=DEFAULT_MODEL,
+        help="Hugging Face id of a Qwen chat model (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--trace", action="store_true",
+        help="print every decoding step to stderr",
+    )
     args = parser.parse_args(argv)
     try:
         definitions = TypeAdapter(list[FunctionDefinition]).validate_python(
@@ -54,12 +62,14 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("function names must be unique")
         if prompts and not definitions:
             raise ValueError("no functions are defined")
-        results = generate_all(definitions, prompts) if prompts else []
+        results = generate_all(
+            definitions, prompts, model=args.model, trace=args.trace,
+        ) if prompts else []
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("w", encoding="utf-8") as file:
             json.dump(
                 [result.model_dump() for result in results], file,
-                ensure_ascii=False, indent=2,
+                ensure_ascii=False, indent=2, allow_nan=False,
             )
             file.write("\n")
     except KeyboardInterrupt:
@@ -67,6 +77,11 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     except Exception as error:  # the tool must never end with a traceback
         print(f"Error: {error}", file=sys.stderr)
+        return 1
+    failed = len(prompts) - len(results)
+    if failed:
+        print(f"Wrote {len(results)} of {len(prompts)} result(s) to "
+              f"{args.output}; {failed} failed", file=sys.stderr)
         return 1
     print(f"Wrote {len(results)} result(s) to {args.output}", file=sys.stderr)
     return 0
