@@ -4,10 +4,37 @@
 
 ## Description
 
-A command-line tool that converts natural-language requests into JSON
-function calls using **Qwen3-0.6B** and the supplied `llm_sdk`. The model
-chooses a function and its arguments; the program does not execute it.
-Constrained decoding restricts the output to the supplied function schema.
+**Turn everyday language into structured function calls with a local,
+0.6B-parameter model.** Give it the available functions and a request;
+it selects the function and fills in the arguments as JSON.
+
+![Available function definitions and a user request flow into Qwen3-0.6B; constrained decoding produces a JSON function call.](docs/assets/function-calling.svg)
+
+**A tiny example.** Supply a function catalog (two entries shown):
+
+```json
+[
+  {"name": "fn_add_numbers", "description": "Add two numbers together and return their sum.",
+   "parameters": {"a": {"type": "number"}, "b": {"type": "number"}}, "returns": {"type": "number"}},
+  {"name": "fn_greet", "description": "Generate a greeting message for a person by name.",
+   "parameters": {"name": {"type": "string"}}, "returns": {"type": "string"}}
+]
+```
+
+Then send requests such as `What is the sum of 2 and 3?` or `Greet shrek`.
+The saved results have this form:
+
+```json
+[
+  {"prompt": "What is the sum of 2 and 3?", "name": "fn_add_numbers", "parameters": {"a": 2, "b": 3}},
+  {"prompt": "Greet shrek", "name": "fn_greet", "parameters": {"name": "shrek"}}
+]
+```
+
+Built with **Qwen3-0.6B**, the supplied `llm_sdk` and **constrained decoding**:
+the decoder masks tokens that do not fit the function schema at each step.
+The program generates calls; it does not execute functions. The `prompt`
+field is attached by the program when saving each model-generated call.
 
 Supported argument types: `string`, `number`, `integer`, `boolean` and
 `null`. All declared arguments are required; nested arguments are not

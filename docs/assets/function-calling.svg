@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="248" viewBox="0 0 1080 248" role="img" aria-labelledby="title desc">
+  <title id="title">From a request to a function call</title>
+  <desc id="desc">Available functions and a user request enter the local Qwen3-0.6B model. Constrained decoding produces a JSON object with a function name and typed arguments. The function is not executed.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1">
+      <stop stop-color="#101a2b"/>
+      <stop offset="1" stop-color="#172a3a"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#71dcca"/>
+    </marker>
+  </defs>
+  <rect width="1080" height="248" rx="18" fill="url(#bg)"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif">
+    <text x="28" y="31" fill="#9eafc6" font-size="12" font-weight="600" letter-spacing="2">LOCAL MODEL. STRUCTURED OUTPUT.</text>
+    <rect x="28" y="50" width="322" height="79" rx="10" fill="#1c2a3d" stroke="#344760"/>
+    <text x="44" y="74" fill="#71dcca" font-size="12" font-weight="700" letter-spacing="1">AVAILABLE FUNCTIONS</text>
+    <g fill="#eef3fc" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="15">
+      <text x="44" y="96">fn_add_numbers(a, b)</text>
+      <text x="44" y="116">fn_greet(name)</text>
+    </g>
+    <rect x="28" y="141" width="322" height="60" rx="10" fill="#1c2a3d" stroke="#344760"/>
+    <text x="44" y="164" fill="#71dcca" font-size="12" font-weight="700" letter-spacing="1">USER REQUEST</text>
+    <text x="44" y="186" fill="#eef3fc" font-size="17">What is the sum of 2 and 3?</text>
+    <path d="M 350 89 H 375 V 171 H 350" fill="none" stroke="#71dcca" stroke-width="2"/>
+    <path d="M 375 125 H 405" fill="none" stroke="#71dcca" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="413" y="70" width="214" height="111" rx="14" fill="#173b41" stroke="#71dcca"/>
+    <text x="520" y="103" text-anchor="middle" fill="#ffffff" font-size="23" font-weight="700">Qwen3-0.6B</text>
+    <text x="520" y="128" text-anchor="middle" fill="#b8e5df" font-size="14">Select function + arguments</text>
+    <rect x="431" y="141" width="178" height="26" rx="13" fill="#23535a"/>
+    <text x="520" y="159" text-anchor="middle" fill="#c4fff0" font-size="12" font-weight="600">CONSTRAINED DECODING</text>
+    <path d="M 627 125 H 682" stroke="#71dcca" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="692" y="50" width="360" height="151" rx="10" fill="#1c2a3d" stroke="#344760"/>
+    <text x="708" y="75" fill="#71dcca" font-size="12" font-weight="700" letter-spacing="1">GENERATED CALL</text>
+    <g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="15">
+      <text x="708" y="103" fill="#eef3fc">{</text>
+      <text x="725" y="127" fill="#b9d8ff">"name": <tspan fill="#b5efca">"fn_add_numbers"</tspan>,</text>
+      <text x="725" y="151" fill="#b9d8ff">"parameters": <tspan fill="#eef3fc">{"a": 2, "b": 3}</tspan></text>
+      <text x="708" y="175" fill="#eef3fc">}</text>
+    </g>
+    <text x="540" y="229" text-anchor="middle" fill="#a6b8cf" font-size="13">Function definitions + natural language in · JSON call out · No function execution</text>
+  </g>
+</svg>
