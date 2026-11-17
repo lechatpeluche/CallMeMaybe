@@ -1,4 +1,5 @@
 .venv/
+.call-me-maybe/
 __pycache__/
 *.py[cod]
 .mypy_cache/

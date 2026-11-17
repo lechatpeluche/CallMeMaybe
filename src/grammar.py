@@ -3,9 +3,8 @@
 The grammar is a graph of fixed JSON tokens (braces, keys, function names,
 ``true``/``false``/``null``) with typed slots for string and number values.
 A state is ``(node, mode, pending)``: the graph node, the mode of the small
-automaton for strings and numbers, and the UTF-8 continuation state.
-``pending`` is a remaining byte count, or a special lead byte whose first
-continuation has a narrower valid range.
+automaton for strings and numbers, and the number of UTF-8 continuation
+bytes still expected inside a string.
 """
 
 import json
@@ -20,12 +19,6 @@ STRUCT, STRING, ESCAPE, SIGN, ZERO, INT, DOT, FRAC = range(len(MODES))
 WHITESPACE = b" \t\r\n"
 DIGITS = b"0123456789"
 QUOTE, BACKSLASH, MINUS, POINT = b'"\\-.'
-UTF8_FIRST = {
-    0xE0: (0xA0, 0xBF, 1),  # exclude overlong three-byte encodings
-    0xED: (0x80, 0x9F, 1),  # exclude UTF-16 surrogates
-    0xF0: (0x90, 0xBF, 2),  # exclude overlong four-byte encodings
-    0xF4: (0x80, 0x8F, 2),  # stop at U+10FFFF
-}
 
 
 class Grammar(BaseModel):
@@ -95,11 +88,8 @@ class Grammar(BaseModel):
         if mode != STRING:
             return self.number(state, byte)
         if pending:
-            low, high, remaining = UTF8_FIRST.get(
-                pending, (0x80, 0xBF, pending - 1)
-            )
-            if low <= byte <= high:
-                return (node, STRING, remaining)
+            if 0x80 <= byte <= 0xBF:
+                return (node, STRING, pending - 1)
             return None
         if byte == QUOTE:
             return (node, STRUCT, 0)
@@ -109,8 +99,6 @@ class Grammar(BaseModel):
             return state
         if 0xC2 <= byte <= 0xDF:
             return (node, STRING, 1)
-        if byte in UTF8_FIRST:
-            return (node, STRING, byte)
         if 0xE0 <= byte <= 0xEF:
             return (node, STRING, 2)
         if 0xF0 <= byte <= 0xF4:
